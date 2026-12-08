@@ -238,7 +238,7 @@ struct LevelsSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Ink levels").font(.title3.weight(.semibold))
-            Text("Copy these from System Settings > Printers & Scanners > your printer > Options & Supplies > Supply Levels. Leave a cartridge at 0 if it is empty.")
+            Text("Copy these from System Settings > Printers & Scanners > your printer > Options & Supplies > Supply Levels. Leave an ink at 0 if its tank is empty.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             ForEach(0..<Ink.names.count, id: \.self) { i in

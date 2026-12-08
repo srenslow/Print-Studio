@@ -70,7 +70,7 @@ Photoshop's `Presets/Scripts` folder.
 - **Color check without paper:** run `python3 check_color_pipeline.py` to confirm colors reach the driver
   unchanged.
 
-Every control is described in the [control reference](docs/GUIDE.md).
+Every control and option is explained in the **[User Guide](docs/GUIDE.md)**, including recipes and troubleshooting.
 
 ## License
 
