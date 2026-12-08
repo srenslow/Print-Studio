@@ -4,10 +4,34 @@ import CoreGraphics
 
 enum PrintQuality: String, CaseIterable {
     case high, max
-    var label: String { self == .max ? "Max Quality" : "High Quality" }
-    var prtMode: String { self == .max ? "4" : "3" }
-    var qual: String { self == .max ? "52" : "36" }
-    var note: String { self == .max ? "5760 dpi · best for final prints" : "1440 dpi · fast, still photo quality" }
+    var label: String { self == .max ? "Best Quality" : "High Quality" }
+    var qual: String { self == .max ? "307" : "306" }   // EPIJ_Qual: Best Quality = 307, High Quality = 306
+    var note: String { self == .max ? "Best · slowest, for final prints" : "High · faster, still photo quality" }
+}
+
+/// Printer-side settings that travel with a job (everything the driver needs besides the page).
+struct DriverSettings {
+    var feed: PaperFeed
+    var thickPaper: Bool
+    var highSpeed: Bool
+    var quality: PrintQuality
+
+    /// Bottom margin the layout must keep clear for this feed, points.
+    var bottomMargin: Double { feed == .rearSlot ? Printer.rearSlotBottomMargin : 0 }
+
+    /// Explains why this feed can't print this sheet, or nil when it can.
+    func problem(sheet: SheetSize, borderless: Bool) -> String? {
+        if feed == .rearSlot && !sheet.rearSlot {
+            return "The rear slot can't take \(sheet.label) sheets. Pick another feed."
+        }
+        if borderless && feed == .rearSlot {
+            return "Borderless isn't available from the rear slot. Pick another feed or layout."
+        }
+        if borderless && !sheet.borderless {
+            return "The ET-8550 driver has no borderless \(sheet.label). Use Fit or Custom instead."
+        }
+        return nil
+    }
 }
 
 struct PrintJob {
@@ -21,12 +45,7 @@ struct PrintJob {
     let tagWithPaperProfile: Bool
     let queue: String
     let copies: Int
-    let frontFeed: Bool
-    let overcoat: Bool
-    let glossSmooth: Bool
-    let bottomEdge: Bool
-    let highSpeed: Bool
-    let quality: PrintQuality
+    let driver: DriverSettings
     let tone: Tone
 
     /// Runs the whole job. Returns a status message for the log.
@@ -34,13 +53,13 @@ struct PrintJob {
         var lines: [String] = []
 
         let aspect = Double(pixels.width / max(pixels.height, 1))
-        let wantW = Int((layout.rect.width / 72 * P900.targetPPI).rounded())
+        let wantW = Int((layout.rect.width / 72 * Printer.targetPPI).rounded())
         let tw = max(16, min(Int(pixels.width), wantW))
         let th = max(16, Int((Double(tw) / aspect).rounded()))
         if tw < wantW {
-            lines.append("Source is smaller than \(Int(P900.targetPPI)) ppi at this size, left at native resolution.")
+            lines.append("Source is smaller than \(Int(Printer.targetPPI)) ppi at this size, left at native resolution.")
         } else {
-            lines.append("Resampled to \(tw) x \(th) px (\(Int(P900.targetPPI)) ppi).")
+            lines.append("Resampled to \(tw) x \(th) px (\(Int(Printer.targetPPI)) ppi).")
         }
 
         let converted = try ColorPipeline.convert(url: imageURL,
@@ -68,9 +87,7 @@ struct PrintJob {
 
         let result = try Spooler.submit(pdf: pdf, queue: queue, sheet: sheet, bleed: layout.bleed,
                                         mediaCode: paper.mediaCode, copies: copies,
-                                        frontFeed: frontFeed, overcoat: overcoat,
-                                        glossSmooth: glossSmooth, bottomEdge: bottomEdge, highSpeed: highSpeed,
-                                        quality: quality, title: imageURL.displayName)
+                                        driver: driver, title: imageURL.displayName)
         lines.append(result)
         return lines.joined(separator: "\n")
     }
@@ -78,7 +95,7 @@ struct PrintJob {
 
 enum PDFWriter {
     static func write(image: CGImage, layout: LayoutResult, title: String) throws -> URL {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("P900Print", isDirectory: true)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("RenslowPrintStudio", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let stamp = Int(Date().timeIntervalSince1970)
         let safe = title.replacingOccurrences(of: "/", with: "-")
@@ -129,6 +146,9 @@ enum Spooler {
 
     /// Looks at the print queue (local only, never touches the USB link) before anything is sent.
     static func preflight(queue: String) -> Preflight {
+        if !Printer.queueUsesEpsonDriver(queue) {
+            return .offline("The print queue \"\(queue)\" isn't using Epson's ET-8550 driver (AirPrint ignores the paper, quality and color settings), so nothing was sent. In System Settings > Printers & Scanners, remove the printer and add it again with Use: \"EPSON ET-8550 Series\".")
+        }
         let status = (InkReader.shell("/usr/bin/lpstat", ["-p", queue]) ?? "").lowercased()
         if status.contains("offline") || status.contains("disabled") || status.contains("paused") {
             return .offline("The printer looks offline or paused, so nothing was sent. Check that it is on and connected to the network (or USB), then try again.")
@@ -139,7 +159,8 @@ enum Spooler {
     }
 
     /// Finds the CUPS queue to print to. If the saved name no longer exists (for example after the
-    /// printer was re-added over the network), falls back to the first queue with "P900" in its name.
+    /// printer was re-added over the network), falls back to a queue for this printer model, preferring
+    /// one that uses the Epson driver.
     static func resolveQueue(_ preferred: String) -> String? {
         let out = InkReader.shell("/usr/bin/lpstat", ["-p"]) ?? ""
         var names: [String] = []
@@ -148,42 +169,35 @@ enum Spooler {
             if parts.count >= 2, parts[0] == "printer" { names.append(String(parts[1])) }
         }
         if names.contains(preferred) { return preferred }
-        return names.first { $0.lowercased().contains("p900") }
+        let matches = names.filter { $0.lowercased().contains(Printer.queueMatch) }
+        return matches.first(where: Printer.queueUsesEpsonDriver) ?? matches.first
     }
 
-    /// Sends the PDF to CUPS with the P900 driver options baked in.
+    /// Sends the PDF to CUPS with the ET-8550 driver options baked in.
     static func submit(pdf: URL, queue: String, sheet: SheetSize, bleed: Bool,
                        mediaCode: String, copies: Int,
-                       frontFeed: Bool, overcoat: Bool, glossSmooth: Bool, bottomEdge: Bool, highSpeed: Bool,
-                       quality: PrintQuality = .max, title: String) throws -> String {
-        // Front - Thick is the front feed path for thick fine art paper (Epson: paper over 0.5 mm).
-        let pageSize: String
-        let source: String
-        if frontFeed {
-            pageSize = sheet.ppdName + (bleed ? ".SheetNMgnRet" : ".SheetMax")
-            source = bleed ? "41" : "31"   // 41 = Front - Thick, Borderless Retain Size; 31 = Front - Thick
-        } else {
-            pageSize = bleed ? sheet.ppdName + ".4SideNMgnRet" : sheet.ppdName
-            source = bleed ? "40" : "2"    // 40 = Sheet, Borderless Retain Size; 2 = Sheet
+                       driver: DriverSettings, title: String) throws -> String {
+        if let problem = driver.problem(sheet: sheet, borderless: bleed) {
+            throw PipelineError.failed(problem)
         }
+        let rearSlot = driver.feed == .rearSlot
+        // Page Setup: 2 = Standard, 3 = Borderless, 76 = Rear Paper Feed Slot
+        let pageSetup = rearSlot ? "76" : (bleed ? "3" : "2")
         var options: [(String, String)] = [
-            ("PageSize", pageSize),
-            ("EPIJ_Size", sheet.epijSize),
-            ("EPIJ_PSrc", source),
+            ("PageSize", sheet.pageSize(borderless: bleed, rearSlot: rearSlot)),
+            ("EPIJ_PSrc", pageSetup),
+            ("EPIJ_FdSo", driver.feed.feedSource),
             ("EPIJ_Medi", mediaCode),
-            ("EPIJ_Ink_", "1"),                  // EPSON PrecisionDot
-            ("EPIJ_Mode", "3"),                  // Advanced
-            ("EPIJ_CMat", "3"),                  // Off (No Color Management)
-            ("EPIJ_PrntMode", quality.prtMode),  // Max Quality = 4, High Quality = 3
-            ("EPIJ_Qual", quality.qual),          // SuperPhoto 5760 dpi = 52, Photo 1440 dpi = 36
-            ("EPIJ_Bi_D", highSpeed ? "1" : "0"), // High Speed (bidirectional)
-            ("EPIJ_FDet", "1"),                  // Finest Detail on
+            ("EPIJ_Ink_", "1"),                       // Color
+            ("EPIJ_Mode", "3"),                       // Custom (not Automatic)
+            ("EPIJ_CMat", "3"),                       // Off (No Color Adjustment)
+            ("EPIJ_Qual", driver.quality.qual),
+            ("Resolution", Printer.resolution),
+            ("EPIJ_OPT_Bi_D", driver.highSpeed ? "1" : "0"),  // Bidirectional printing
+            ("EPIJ_PGEx", driver.thickPaper ? "1" : "0"),     // Thick paper and envelopes
             ("print-scaling", "none"),
         ]
-
-        if overcoat { options.append(("EPIJ_OvCt", "1")) }       // Black Enhance Overcoat
-        if glossSmooth { options.append(("EPIJ_AnGl", "1")) }    // Gloss Smoothing
-        if bottomEdge { options.append(("EPIJ_BEQP", "1")) }     // Bottom Edge Print Quality Priority
+        if let size = sheet.epijSize { options.insert(("EPIJ_Size", size), at: 1) }
 
         var args = ["-d", queue, "-n", String(max(1, copies)), "-t", title]
         for (k, v) in options {

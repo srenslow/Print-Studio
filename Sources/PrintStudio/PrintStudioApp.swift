@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 @main
-struct P900PrintApp: App {
+struct PrintStudioApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject private var state = AppState.shared
 
@@ -14,7 +14,7 @@ struct P900PrintApp: App {
     }
 
     var body: some Scene {
-        Window("Kalina Print Studio", id: "main") {
+        Window("Renslow Print Studio", id: "main") {
             ContentView()
                 .environmentObject(state)
         }

@@ -17,8 +17,8 @@
     {
       "col" : 0,
       "expected" : [
-        255,
-        43,
+        253,
+        59,
         4
       ],
       "name" : "red",
@@ -32,9 +32,9 @@
     {
       "col" : 1,
       "expected" : [
-        149,
+        147,
         255,
-        32
+        83
       ],
       "name" : "green",
       "row" : 0,
@@ -47,9 +47,9 @@
     {
       "col" : 0,
       "expected" : [
-        34,
-        22,
-        254
+        65,
+        43,
+        255
       ],
       "name" : "blue",
       "row" : 1,
@@ -62,9 +62,9 @@
     {
       "col" : 1,
       "expected" : [
-        114,
-        123,
-        114
+        140,
+        142,
+        138
       ],
       "name" : "gray50",
       "row" : 1,
@@ -77,9 +77,9 @@
     {
       "col" : 0,
       "expected" : [
-        181,
-        126,
-        96
+        199,
+        147,
+        123
       ],
       "name" : "skin",
       "row" : 2,
@@ -92,9 +92,9 @@
     {
       "col" : 1,
       "expected" : [
-        2,
-        27,
-        72
+        46,
+        59,
+        88
       ],
       "name" : "shadow",
       "row" : 2,
@@ -109,6 +109,6 @@
     "device" : "test-device.pdf",
     "tagged" : "test-tagged.pdf"
   },
-  "profile" : "cifa_p900_ragphot310_m_bk.icc",
+  "profile" : "EPSON ET-8550 L8180 Series Premium Glossy.icc",
   "rows" : 3
 }

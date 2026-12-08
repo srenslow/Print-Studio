@@ -3,7 +3,7 @@ import SwiftUI
 enum PrinterPhase { case unknown, idle, waiting, printing, offline }
 
 struct QueuedJob: Identifiable {
-    let id: String          // e.g. EPSON_SC_P900_Series-2146
+    let id: String          // e.g. EPSON_ET_8550_Series-2146
     let user: String
     let bytes: Int
     let created: Date?

@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 
-// MARK: - Epson P900 driver constants (taken from the installed PPD)
+// MARK: - Epson ET-8550 driver constants (taken from the installed Epson driver's PPD)
 
 struct MediaType: Identifiable, Hashable {
     let code: String
@@ -9,26 +9,24 @@ struct MediaType: Identifiable, Hashable {
     var id: String { code }
 }
 
-enum P900 {
-    static let defaultQueue = "EPSON_SC_P900_Series"
+enum Printer {
+    static let model = "ET-8550"
+    static let defaultQueue = "EPSON_ET_8550_Series"
+    /// Text that identifies this printer's CUPS queue when the saved name is gone.
+    static let queueMatch = "8550"
 
-    /// EPIJ_Medi codes from the P900 PPD.
+    /// EPIJ_Medi codes from the ET-8550 PPD, photo papers first.
     static let mediaTypes: [MediaType] = [
-        MediaType(code: "183", name: "Fine Art Matte"),
-        MediaType(code: "27", name: "Ultra Premium Photo Paper Luster"),
-        MediaType(code: "157", name: "Baryta"),
-        MediaType(code: "13", name: "Premium Photo Paper Glossy"),
-        MediaType(code: "15", name: "Premium Photo Paper Semigloss"),
+        MediaType(code: "13", name: "Epson Premium Glossy"),
+        MediaType(code: "15", name: "Epson Premium Semigloss"),
+        MediaType(code: "92", name: "Epson Ultra Glossy"),
         MediaType(code: "145", name: "Photo Paper Glossy"),
         MediaType(code: "53", name: "Velvet Fine Art Paper"),
-        MediaType(code: "88", name: "UltraSmooth Fine Art Paper"),
-        MediaType(code: "17", name: "Watercolor Paper Radiant White"),
-        MediaType(code: "181", name: "Washi"),
-        MediaType(code: "14", name: "Ultra Premium Presentation Paper Matte"),
-        MediaType(code: "2", name: "Presentation Paper Matte"),
-        MediaType(code: "153", name: "Canvas Satin"),
-        MediaType(code: "155", name: "Canvas Matte"),
-        MediaType(code: "106", name: "Proofing Paper White Semimatte"),
+        MediaType(code: "12", name: "Epson Matte"),
+        MediaType(code: "2", name: "Epson Photo Quality Ink Jet"),
+        MediaType(code: "159", name: "Thick paper 1 (0.8 mm)"),
+        MediaType(code: "160", name: "Thick paper 2 (1.3 mm)"),
+        MediaType(code: "0", name: "Plain paper"),
     ]
 
     static func mediaName(_ code: String) -> String {
@@ -37,6 +35,54 @@ enum P900 {
 
     /// Pixels per inch the image is resampled to before color conversion.
     static let targetPPI: Double = 360
+
+    /// Raster resolution sent to the driver. The PPD defaults to 360 dpi, which is too coarse for photos.
+    static let resolution = "720x720dpi"
+
+    /// Rear Paper Feed Slot pages keep a 20 mm margin at the bottom (from the PPD's ManuFeedBM20mm sizes).
+    static let rearSlotBottomMargin: Double = 56.6
+
+    /// Path to the Epson driver's PPD for a queue, if the queue uses it.
+    static func queueUsesEpsonDriver(_ queue: String) -> Bool {
+        let ppd = "/etc/cups/ppd/\(queue).ppd"
+        guard let text = try? String(contentsOfFile: ppd, encoding: .isoLatin1) else { return false }
+        return text.contains("*OpenUI *EPIJ_Medi")
+    }
+}
+
+// MARK: - Paper feed
+
+/// Where the sheet goes into the printer. Codes are EPIJ_FdSo values, except the rear slot,
+/// which the driver selects through Page Setup (EPIJ_PSrc 76).
+enum PaperFeed: String, CaseIterable, Identifiable {
+    case auto, cassette1, cassette2, rearFeeder, rearSlot
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .auto: return "Auto"
+        case .cassette1: return "Cassette 1"
+        case .cassette2: return "Cassette 2"
+        case .rearFeeder: return "Rear feeder"
+        case .rearSlot: return "Rear slot"
+        }
+    }
+    var note: String {
+        switch self {
+        case .auto: return "The printer picks the tray loaded with this size."
+        case .cassette1: return "Front photo cassette. Print side down."
+        case .cassette2: return "Front main cassette. Print side down."
+        case .rearFeeder: return "Rear paper feeder. Print side facing you."
+        case .rearSlot: return "One thick sheet at a time (up to 1.3 mm). No borderless, 20 mm bottom margin."
+        }
+    }
+    var feedSource: String {
+        switch self {
+        case .auto: return "11"
+        case .cassette1: return "2"
+        case .cassette2: return "3"
+        case .rearFeeder, .rearSlot: return "0"
+        }
+    }
 }
 
 // MARK: - Sheet sizes
@@ -44,28 +90,40 @@ enum P900 {
 struct SheetSize: Identifiable {
     let id: String
     let label: String
-    let ppdName: String     // PageSize value in the PPD
-    let epijSize: String    // EPIJ_Size value
+    let ppdName: String?    // PageSize value in the PPD; nil for sizes the driver only knows as custom
+    let epijSize: String?   // EPIJ_Size value; nil for custom sizes
     let paperW: Double      // points, portrait
     let paperH: Double
     let margin: Double      // driver margin on every side, points
     var markScale: Double = 1   // crop mark size relative to the standard marks; smaller sheets get smaller marks
+    var borderless = true       // the driver has a borderless (.NMgn) version of this size
+    var rearSlot = true         // the driver allows the Rear Paper Feed Slot for this size
 
-    /// "Borderless, Retain Size" pages are 14 pt larger than the paper on every side.
-    static let bleedExtra: Double = 14
-
-    var bleedW: Double { paperW + 2 * SheetSize.bleedExtra }
-    var bleedH: Double { paperH + 2 * SheetSize.bleedExtra }
+    /// PageSize option for lp.
+    func pageSize(borderless bl: Bool, rearSlot rs: Bool) -> String {
+        guard let name = ppdName else {
+            return "Custom.\(Int(paperW.rounded()))x\(Int(paperH.rounded()))"
+        }
+        if bl { return name + ".NMgn" }
+        if rs { return name + ".ManuFeedBM20mm" }
+        return name
+    }
 
     static let all: [SheetSize] = [
         SheetSize(id: "4x6", label: "4 × 6", ppdName: "EPKG", epijSize: "74",
-                  paperW: 288, paperH: 432, margin: 8.4, markScale: 0.5),
+                  paperW: 288, paperH: 432, margin: 8.4, markScale: 0.5, rearSlot: false),
+        SheetSize(id: "5x7", label: "5 × 7", ppdName: "EPPhotoPaper2L", epijSize: "76",
+                  paperW: 360, paperH: 504.4, margin: 8.4, markScale: 0.6, rearSlot: false),
+        SheetSize(id: "8x10", label: "8 × 10", ppdName: "EP8x10in", epijSize: "29",
+                  paperW: 576, paperH: 720, margin: 8.4, markScale: 0.75),
         SheetSize(id: "letter", label: "8.5 × 11", ppdName: "Letter", epijSize: "4",
                   paperW: 612, paperH: 792, margin: 8.4, markScale: 0.75),
+        SheetSize(id: "11x14", label: "11 × 14", ppdName: nil, epijSize: nil,
+                  paperW: 792, paperH: 1008, margin: 8.4, borderless: false),
+        SheetSize(id: "12x18", label: "12 × 18", ppdName: nil, epijSize: nil,
+                  paperW: 864, paperH: 1296, margin: 8.4, borderless: false),
         SheetSize(id: "13x19", label: "13 × 19", ppdName: "EP13x19", epijSize: "10",
                   paperW: 932.6, paperH: 1369.2, margin: 8.4),
-        SheetSize(id: "17x22", label: "17 × 22", ppdName: "EPUS_C", epijSize: "37",
-                  paperW: 1224, paperH: 1584, margin: 8.4),
     ]
 }
 
@@ -232,7 +290,8 @@ enum LayoutEngine {
                         hAlign: HAlign,
                         vAlign: VAlign,
                         half: HalfPosition,
-                        cropMarks: Bool) -> LayoutResult {
+                        cropMarks: Bool,
+                        bottomMargin: Double = 0) -> LayoutResult {
         let pw = max(Double(pixels.width), 1)
         let ph = max(Double(pixels.height), 1)
         let aspect = pw / ph
@@ -249,10 +308,22 @@ enum LayoutEngine {
         let marks = cropMarks && !bleed
         let markInset = marks ? CropMarks.extent(scale: sheet.markScale) : 0
 
-        let canvasW = bleed ? sheet.bleedW : sheet.paperW
-        let canvasH = bleed ? sheet.bleedH : sheet.paperH
+        // The canvas is always the paper size. For borderless, the ET-8550 driver enlarges the page slightly
+        // itself (the PPD's .NMgn sizes), so the photo just has to cover the sheet.
+        let canvasW = sheet.paperW
+        let canvasH = sheet.paperH
         let pageW = landscape ? canvasH : canvasW
         let pageH = landscape ? canvasW : canvasH
+
+        // Printable area. The sheet is fed portrait, so the canvas bottom (where the rear slot needs its
+        // 20 mm) is the page's left edge when the page is turned for landscape.
+        let extra = bleed ? 0 : max(bottomMargin - sheet.margin, 0)
+        func area(_ m: Double) -> CGRect {
+            let left = m + (landscape ? extra : 0)
+            let bottom = m + (landscape ? 0 : extra)
+            return CGRect(x: left, y: bottom,
+                          width: max(pageW - left - m, 1), height: max(pageH - bottom - m, 1))
+        }
 
         var rect: CGRect
         var other: CGRect? = nil
@@ -260,8 +331,7 @@ enum LayoutEngine {
 
         switch mode {
         case .fit:
-            let m = sheet.margin + markInset + b
-            let avail = CGRect(x: m, y: m, width: max(pageW - 2 * m, 1), height: max(pageH - 2 * m, 1))
+            let avail = area(sheet.margin + markInset + b)
             var w = Double(avail.width)
             var h = w / aspect
             if h > Double(avail.height) {
@@ -282,36 +352,34 @@ enum LayoutEngine {
         case .custom:
             let w = pw / useDPI * 72 * max(customScale, 0.01)
             let h = ph / useDPI * 72 * max(customScale, 0.01)
-            let m = sheet.margin + markInset
-            let avail = CGRect(x: m, y: m, width: pageW - 2 * m, height: pageH - 2 * m)
+            let avail = area(sheet.margin + markInset)
             let t = place(w + 2 * b, h + 2 * b, in: avail, hAlign: hAlign, vAlign: vAlign)
             rect = t.insetBy(dx: CGFloat(b), dy: CGFloat(b))
 
         case .half:
             let gap = marks ? halfGapWithMarks(markScale: sheet.markScale) : halfGap
-            let m = sheet.margin + markInset
-            let area = CGRect(x: m, y: m, width: max(pageW - 2 * m, 1), height: max(pageH - 2 * m, 1))
-            let cellH = max((Double(area.height) - gap) / 2, 1)
-            let cellW = max((Double(area.width) - gap) / 2, 1)
+            let box = area(sheet.margin + markInset)
+            let cellH = max((Double(box.height) - gap) / 2, 1)
+            let cellW = max((Double(box.width) - gap) / 2, 1)
             let cell: CGRect
             var ha = HAlign.center
             var va = VAlign.middle
             switch half {
             case .top:
-                cell = CGRect(x: area.minX, y: area.maxY - cellH, width: area.width, height: cellH)
-                other = CGRect(x: area.minX, y: area.minY, width: area.width, height: cellH)
+                cell = CGRect(x: box.minX, y: box.maxY - cellH, width: box.width, height: cellH)
+                other = CGRect(x: box.minX, y: box.minY, width: box.width, height: cellH)
                 va = .top
             case .bottom:
-                cell = CGRect(x: area.minX, y: area.minY, width: area.width, height: cellH)
-                other = CGRect(x: area.minX, y: area.maxY - cellH, width: area.width, height: cellH)
+                cell = CGRect(x: box.minX, y: box.minY, width: box.width, height: cellH)
+                other = CGRect(x: box.minX, y: box.maxY - cellH, width: box.width, height: cellH)
                 va = .bottom
             case .left:
-                cell = CGRect(x: area.minX, y: area.minY, width: cellW, height: area.height)
-                other = CGRect(x: area.maxX - cellW, y: area.minY, width: cellW, height: area.height)
+                cell = CGRect(x: box.minX, y: box.minY, width: cellW, height: box.height)
+                other = CGRect(x: box.maxX - cellW, y: box.minY, width: cellW, height: box.height)
                 ha = .left
             case .right:
-                cell = CGRect(x: area.maxX - cellW, y: area.minY, width: cellW, height: area.height)
-                other = CGRect(x: area.minX, y: area.minY, width: cellW, height: area.height)
+                cell = CGRect(x: box.maxX - cellW, y: box.minY, width: cellW, height: box.height)
+                other = CGRect(x: box.minX, y: box.minY, width: cellW, height: box.height)
                 ha = .right
             }
             let inner = cell.insetBy(dx: CGFloat(b), dy: CGFloat(b))
@@ -354,29 +422,22 @@ struct PaperPreset: Identifiable, Hashable {
 struct PaperOverride: Codable {
     var mediaCode: String?
     var hidden: Bool?
-    var frontFeed: Bool?     // feed through the front "Thick" path instead of the top sheet feeder
-    var overcoat: Bool?      // Black Enhance Overcoat
-    var glossSmooth: Bool?   // Gloss Smoothing
-    var bottomEdge: Bool?    // Bottom Edge Print Quality Priority
+    var feed: String?        // PaperFeed raw value; where this paper is usually loaded
+    var thickPaper: Bool?    // "Thick paper and envelopes": raises the head to avoid scuffs
     var highSpeed: Bool?     // bidirectional printing (driver default in this app: on)
 }
 
 enum PaperCatalog {
     static func displayName(for file: String) -> String {
         let base = (file as NSString).deletingPathExtension
-        let known: [String: String] = [
-            "cifa_p900_baryta2_310_p_bk": "Canson Baryta II 310 (Cifa)",
-            "cifa_p900_ragphot310_m_bk": "Canson Rag Photographique 310 (Cifa)",
-            "Hannemuele_PhotoRag": "Hahnemühle Photo Rag",
-        ]
-        if let k = known[base] { return k }
-        let epsonPrefix = "Epson_SC-P900_700_"
+        // Epson's own profiles, installed with the driver: "EPSON ET-8550 L8180 Series Premium Glossy"
+        let epsonPrefix = "EPSON ET-8550 L8180 Series "
         if base.hasPrefix(epsonPrefix) {
-            return "Epson " + splitCamel(String(base.dropFirst(epsonPrefix.count)))
+            let rest = String(base.dropFirst(epsonPrefix.count))
+            return rest == "Standard" ? "Plain paper (Epson)" : "Epson " + rest
         }
         if base.hasPrefix("RR ") {
-            let rest = String(base.dropFirst(3)).replacingOccurrences(of: " EpP900", with: "")
-            return "Red River " + rest
+            return "Red River " + String(base.dropFirst(3))
         }
         return base.replacingOccurrences(of: "_", with: " ")
     }
@@ -395,30 +456,28 @@ enum PaperCatalog {
     /// First guess at the Epson media type for a profile. Editable in the app.
     static func guessMedia(for file: String) -> String {
         let n = file.lowercased()
-        if n.contains("baryta") { return "157" }
-        if n.contains("luster") || n.contains("lustre") { return "27" }
-        if n.contains("canvassatin") { return "153" }
-        if n.contains("canvasmatte") { return "155" }
-        if n.contains("washi") { return "181" }
-        if n.contains("watercolor") { return "17" }
-        if n.contains("velvet") { return "53" }
-        if n.contains("ultrasmooth") { return "88" }
-        if n.contains("proofing") { return "106" }
-        if n.contains("presentationpapermatte") { return "14" }
-        if n.contains("premiumphotopapersemi") { return "15" }
-        if n.contains("premiumphotopaperglossy") { return "13" }
-        if n.contains("photopaperglossy") { return "145" }
-        if n.contains("palo duro") || n.contains("aurora") { return "183" }
-        if n.contains("satin") { return "15" }
+        if n.contains("ultra glossy") || n.contains("ultraglossy") { return "92" }
+        if n.contains("premium glossy") || n.contains("premiumglossy") { return "13" }
+        if n.contains("photo glossy") || n.contains("photo paper glossy") { return "145" }
+        if n.contains("photo quality ink jet") { return "2" }
+        if n.contains("standard") || n.contains("plain") { return "0" }
+        // The ET-8550 driver has no luster setting; Epson pairs its luster paper with Premium Semigloss.
+        if n.contains("luster") || n.contains("lustre") || n.contains("semigloss") || n.contains("semi-gloss")
+            || n.contains("satin") || n.contains("pearl") || n.contains("baryta") { return "15" }
+        if n.contains("velvet") || n.contains("rag") || n.contains("cotton") || n.contains("fine art")
+            || n.contains("watercolor") { return "53" }
+        if n.contains("matte") { return "12" }
         if n.contains("gloss") { return "13" }
-        if n.contains("standard") { return "13" }
-        return "183"
+        return "15"
     }
 
     static func guessHidden(for file: String) -> Bool {
         let n = file.lowercased()
-        return n.contains("canvas") || n.contains("washi") || n.contains("proofing") || n.contains("_standard")
+        return n.contains("standard") || n.contains("canvas")
     }
+
+    /// The paper picked when nothing else has been chosen yet.
+    static let defaultProfile = "EPSON ET-8550 L8180 Series Premium Glossy.icc"
 
     static func build(overrides: [String: PaperOverride]) -> [PaperPreset] {
         var presets: [PaperPreset] = []
@@ -445,7 +504,8 @@ enum ProfileScanner {
         [
             URL(fileURLWithPath: "/Library/ColorSync/Profiles"),
             FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/ColorSync/Profiles"),
-            URL(fileURLWithPath: "/Library/Printers/EPSON/InkjetPrinter2/ICCProfiles/EP2010HK2.profiles/Contents/Resources"),
+            // Epson's ET-8550 profiles, installed with the driver
+            URL(fileURLWithPath: "/Library/Printers/EPSON/InkjetPrinter2/ICCProfiles/EP2006PM1.profiles/Contents/Resources"),
         ]
     }
 

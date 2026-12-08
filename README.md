@@ -1,27 +1,57 @@
-# Kalina Print Studio
+# Renslow Print Studio
 
-A small Mac app that replaces Photoshop's print dialog for the Epson SC-P900.
-Only the controls you use: paper (profile + media type paired), sheet size, orientation,
+A small Mac app that replaces Photoshop's print dialog for the Epson EcoTank ET-8550.
+Forked from [kalinaworld/Print-Studio](https://github.com/kalinaworld/Print-Studio) (built for the SC-P900) and
+adapted to the ET-8550's driver.
+
+Only the controls you use: paper (profile + media type paired), sheet size, paper feed, orientation,
 fit in margins / full bleed / custom size, rendering intent, black point compensation, copies.
 
-Fixed on purpose: Max Quality, SuperPhoto 5760 dpi, High Speed, Finest Detail, driver color management Off.
+Fixed on purpose: Color, Custom mode, 720 dpi raster, driver color management Off.
 The app does the color conversion itself (Little CMS), the same way Photoshop Manages Colors does.
+
+## Requirements
+
+- macOS 13 or newer, and the Xcode Command Line Tools (`xcode-select --install`). Full Xcode is not needed.
+- **Epson's own ET-8550 driver**, not AirPrint. Install the macOS driver from Epson's support site, then in
+  System Settings > Printers & Scanners add the printer with Use: "EPSON ET-8550 Series". An AirPrint queue
+  ignores every paper, quality and color setting, so the app refuses to print to one.
+- ICC profiles. Epson's ET-8550 profiles come with the driver and are picked up automatically. Put any others
+  (Canson, Hahnemühle, Red River…) in ~/Library/ColorSync/Profiles.
 
 ## Build and install
 
     cd Print-Studio
     ./build.sh --open
 
-Installs to ~/Applications/Kalina Print Studio.app.
+Installs to ~/Applications/Renslow Print Studio.app.
 
 ## From Photoshop
 
-1. Photoshop: File > Scripts > Browse... and pick Photoshop/SendToP900Print.jsx (or copy it into
+1. Photoshop: File > Scripts > Browse... and pick Photoshop/SendToPrintStudio.jsx (or copy it into
    Photoshop's Presets/Scripts folder so it shows up in File > Scripts, then give it a shortcut under
    Edit > Keyboard Shortcuts).
-2. Run it. It saves a flattened copy of the open document (profile embedded) and opens Kalina Print Studio.
+2. Run it. It saves a flattened copy of the open document (profile embedded) and opens Renslow Print Studio.
 
 You can also drop a TIFF/JPEG/PNG on the window or press Cmd-O.
+
+## Sheets and paper feed
+
+Sheets: 4×6, 5×7, 8×10, 8.5×11, 11×14, 12×18, 13×19. 11×14 and 12×18 are not built into Epson's driver, so they are
+sent as custom sizes, which have no borderless option.
+
+Feed (remembered for each paper):
+- Auto: the printer uses the tray loaded with that size.
+- Cassette 1 / Cassette 2: the front cassettes. Print side down.
+- Rear feeder: print side facing you.
+- Rear slot: one thick sheet at a time (up to 1.3 mm). Keeps a 20 mm bottom margin, no borderless,
+  and only 8×10, 8.5×11, 11×14, 12×18 and 13×19.
+
+Full bleed uses the driver's borderless mode, which enlarges the page slightly, so a few millimeters are
+trimmed off each edge (about 0.19 in on 13×19).
+
+Quality: Best Quality or High Quality. Extras per paper: Thick paper (raises the print head) and High speed
+(bidirectional, on by default).
 
 ## Layout options
 
@@ -67,8 +97,9 @@ The gamut overlay works on top of the soft proof.
 
     python3 check_color_pipeline.py
 
-Pushes a patch chart through the same print filters a real job uses, writes the result to a file instead of
-the printer, and compares the colors. Uses no ink or paper. Report goes to color-check.txt.
+Pushes a patch chart through the app's color pipeline and the Epson driver's rasterizer (the last step, the
+printer's own encoder, only runs inside a real print job), writes the result to a file instead of the printer,
+and compares the colors. Uses no ink or paper. Report goes to color-check.txt.
 
 ## Test without wasting paper
 
@@ -76,11 +107,10 @@ the printer, and compares the colors. Uses no ink or paper. Report goes to color
 
 ## Files
 
-- Sources/P900Print: the app (SwiftUI)
+- Sources/PrintStudio: the app (SwiftUI)
 - Sources/CLcms2: Little CMS (MIT license) plus a small shim
-- EPSON_SC_P900_Series.ppd: reference dump from the installed Epson driver
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Little CMS in Sources/CLcms2 keeps its own MIT license (LICENSE-lcms2.txt), and
-EPSON_SC_P900_Series.ppd is Epson's file, included for reference only.
+MIT, see [LICENSE](LICENSE). Little CMS in Sources/CLcms2 keeps its own MIT license (LICENSE-lcms2.txt).
+Original app by Noah Kalina; ET-8550 port by Skylar Renslow.

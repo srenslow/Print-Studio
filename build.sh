@@ -1,21 +1,21 @@
 #!/bin/bash
-# Builds Kalina Print Studio and installs it to ~/Applications/Kalina Print Studio.app
-# The build folder lives outside Dropbox so Dropbox does not sync thousands of build files.
+# Builds Renslow Print Studio and installs it to ~/Applications/Renslow Print Studio.app
+# The build folder lives in ~/Library/Caches so it never gets synced or committed.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-SCRATCH="$HOME/Library/Caches/P900Print-build"
-APP="$HOME/Applications/Kalina Print Studio.app"
-OLD_APP="$HOME/Applications/P900Print.app"
+SCRATCH="$HOME/Library/Caches/PrintStudio-build"
+APP="$HOME/Applications/Renslow Print Studio.app"
 
+# The native build system works with just the Xcode Command Line Tools.
 echo "Building (the first build compiles the color engine, give it a minute)..."
 swift build -c release --build-system native --scratch-path "$SCRATCH"
-BIN="$(swift build -c release --build-system native --scratch-path "$SCRATCH" --show-bin-path)/P900Print"
+BIN="$(swift build -c release --build-system native --scratch-path "$SCRATCH" --show-bin-path)/PrintStudio"
 
 mkdir -p "$HOME/Applications"
-rm -rf "$APP" "$OLD_APP"
+rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/P900Print"
+cp "$BIN" "$APP/Contents/MacOS/PrintStudio"
 cp Info.plist "$APP/Contents/Info.plist"
 cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 codesign --force --deep --sign - "$APP"

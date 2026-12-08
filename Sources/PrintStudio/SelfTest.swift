@@ -9,11 +9,11 @@ import UniformTypeIdentifiers
 enum SelfTest {
     static func run(args: [String]) -> Int32 {
         guard let idx = args.firstIndex(of: "--selftest"), args.count > idx + 1 else {
-            fputs("usage: P900Print --selftest <outdir> [profile file name]\n", stderr)
+            fputs("usage: PrintStudio --selftest <outdir> [profile file name]\n", stderr)
             return 2
         }
         let outDir = URL(fileURLWithPath: args[idx + 1], isDirectory: true)
-        let wanted = args.count > idx + 2 ? args[idx + 2] : "cifa_p900_ragphot310_m_bk.icc"
+        let wanted = args.count > idx + 2 ? args[idx + 2] : PaperCatalog.defaultProfile
         do {
             try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
             return try execute(outDir: outDir, wanted: wanted)

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Paper-free color check for P900 Print.
+Paper-free color check for Renslow Print Studio (Epson ET-8550).
 
 Renders a patch chart through the app's real color pipeline, pushes the resulting PDF through the
 same macOS/Epson print filters a real job uses, but writes the result to a file instead of the printer.
@@ -16,18 +16,35 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-APP = os.path.expanduser("~/Applications/P900Print.app/Contents/MacOS/P900Print")
-SYSTEM_PPD = "/etc/cups/ppd/EPSON_SC_P900_Series.ppd"
-LOCAL_PPD = os.path.join(HERE, "EPSON_SC_P900_Series.ppd")
+APP = os.path.expanduser("~/Applications/Renslow Print Studio.app/Contents/MacOS/PrintStudio")
+SYSTEM_PPD = "/etc/cups/ppd/EPSON_ET_8550_Series.ppd"
+DRIVER_PPD_GZ = "/Library/Printers/PPDs/Contents/Resources/EPSON ET-8550 Series.gz"
 OUT = os.path.join(HERE, "selftest")
 REPORT = os.path.join(HERE, "color-check.txt")
-PAPER = sys.argv[1] if len(sys.argv) > 1 else "cifa_p900_ragphot310_m_bk.icc"
+PAPER = sys.argv[1] if len(sys.argv) > 1 else "EPSON ET-8550 L8180 Series Premium Glossy.icc"
 
-# The same driver options the app sends with a real job (Letter, sheet, Fine Art Matte, color management off).
+# The same driver options the app sends with a real job (Letter, Premium Glossy, Best Quality, color management off).
 JOB_OPTIONS = [
-    "PageSize=Letter", "EPIJ_Size=4", "EPIJ_PSrc=2", "EPIJ_Medi=183", "EPIJ_Ink_=1",
-    "EPIJ_Mode=3", "EPIJ_CMat=3", "EPIJ_PrntMode=4", "EPIJ_Qual=52", "EPIJ_Bi_D=1", "EPIJ_FDet=1",
+    "PageSize=Letter", "EPIJ_Size=4", "EPIJ_PSrc=2", "EPIJ_FdSo=11", "EPIJ_Medi=13", "EPIJ_Ink_=1",
+    "EPIJ_Mode=3", "EPIJ_CMat=3", "EPIJ_Qual=307", "Resolution=720x720dpi", "EPIJ_OPT_Bi_D=1",
+    "EPIJ_PGEx=0", "print-scaling=none",
 ]
+
+
+def epson_ppd():
+    """The queue's PPD if it uses the Epson driver, otherwise the driver's own copy (unzipped)."""
+    try:
+        with open(SYSTEM_PPD, encoding="latin-1") as f:
+            if "*OpenUI *EPIJ_Medi" in f.read():
+                return SYSTEM_PPD
+    except OSError:
+        pass
+    import gzip
+    os.makedirs(OUT, exist_ok=True)
+    local = os.path.join(OUT, "EPSON_ET_8550_Series.ppd")
+    with gzip.open(DRIVER_PPD_GZ, "rb") as src, open(local, "wb") as dst:
+        dst.write(src.read())
+    return local
 
 lines = []
 
@@ -173,7 +190,7 @@ def run_variant(label, pdf, expected, ppd):
 
 def main():
     if not os.path.exists(APP):
-        say("P900 Print is not installed. Run ./build.sh first.")
+        say("Renslow Print Studio is not installed. Run ./build.sh first.")
         return
     say("Building the test chart with the app's color pipeline (paper profile: %s)..." % PAPER)
     res = subprocess.run([APP, "--selftest", OUT, PAPER], capture_output=True, text=True)
@@ -185,7 +202,7 @@ def main():
     for n in expected.get("notes", []):
         say("note: " + n)
 
-    ppd = SYSTEM_PPD if os.access(SYSTEM_PPD, os.R_OK) else LOCAL_PPD
+    ppd = epson_ppd()
     results = {}
     for label, name in (("tagged", expected["pdfs"]["tagged"]), ("device", expected["pdfs"]["device"])):
         say()

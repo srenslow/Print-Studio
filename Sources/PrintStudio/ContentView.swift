@@ -277,7 +277,7 @@ struct PagePreview: View {
     }
 }
 
-/// Marks the edge of the sheet that goes into the top feeder first. The sheet is always fed portrait,
+/// Marks the edge of the sheet that goes into the printer first. The sheet is always fed portrait,
 /// and PDFWriter turns a landscape page 90 degrees, which puts the preview's right edge at the top.
 struct FeedArrow: View {
     @EnvironmentObject var s: AppState
@@ -301,7 +301,7 @@ struct FeedArrow: View {
         .offset(x: landscape ? Self.width / 2 + Self.gap : 0,
                 y: landscape ? 0 : -(Self.height / 2 + Self.gap))
         .allowsHitTesting(false)
-        .help("Load the sheet in the top feeder with this edge going in first, print side facing you")
+        .help("Load the sheet with this edge going in first. Rear feeder and slot: print side facing you. Cassettes: print side down, this edge toward the back of the printer.")
     }
 }
 
@@ -388,7 +388,7 @@ struct ControlsPane: View {
                         Button("Edit…") { showPapers = true }
                     }
                     if let p = s.selectedPaper {
-                        Text("Printer media: \(P900.mediaName(p.mediaCode))")
+                        Text("Printer media: \(Printer.mediaName(p.mediaCode))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -400,8 +400,26 @@ struct ControlsPane: View {
                             Text(sh.label).tag(sh.id)
                         }
                     }
-                    .pickerStyle(.segmented)
+                    .pickerStyle(.menu)
                     .labelsHidden()
+                    Picker("Feed", selection: Binding(get: { s.feed }, set: { s.feed = $0 })) {
+                        ForEach(PaperFeed.allCases) { f in
+                            Text(f.label).tag(f)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    Text(s.feed.note)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if let problem = s.feedProblem {
+                        Text(problem)
+                            .font(.caption)
+                            .foregroundStyle(Color.orange)
+                    } else if s.mode == .bleed {
+                        Text("Borderless: Epson enlarges the page slightly, so a few millimeters are trimmed off each edge.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     Picker("", selection: $s.orientation) {
                         ForEach(PaperOrientation.allCases) { o in
                             Text(o.label).tag(o)
@@ -614,7 +632,7 @@ struct ControlsPane: View {
                         Button(role: .destructive) { s.cancelAllJobs() } label: {
                             Text("Cancel all jobs").frame(maxWidth: .infinity)
                         }
-                        .help("Clears every job from the P900 print queue")
+                        .help("Clears every job from the \(Printer.model) print queue")
                     }
                     .controlSize(.large)
                     Picker("", selection: $s.printQuality) {
@@ -631,15 +649,11 @@ struct ControlsPane: View {
 
                 DisclosureGroup("Extras (this paper)") {
                     VStack(alignment: .leading, spacing: 8) {
-                        Toggle("Black Enhance Overcoat", isOn: Binding(get: { s.flag(\.overcoat) },
-                                                                      set: { s.setFlag(\.overcoat, $0) }))
-                        Toggle("Gloss Smoothing", isOn: Binding(get: { s.flag(\.glossSmooth) },
-                                                               set: { s.setFlag(\.glossSmooth, $0) }))
-                        Toggle("Bottom edge quality priority", isOn: Binding(get: { s.flag(\.bottomEdge) },
-                                                                            set: { s.setFlag(\.bottomEdge, $0) }))
+                        Toggle("Thick paper (raises the print head)", isOn: Binding(get: { s.flag(\.thickPaper) },
+                                                                                  set: { s.setFlag(\.thickPaper, $0) }))
                         Toggle("High speed (prints both directions)", isOn: Binding(get: { s.flag(\.highSpeed, default: true) },
                                                                                    set: { s.setFlag(\.highSpeed, $0) }))
-                        Text("These change how much ink goes down, so a custom profile may match a little less closely. Off by default.")
+                        Text("Turn on Thick paper if heavy sheets come out scuffed. Turning High speed off is slower but can look a little smoother.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -866,7 +880,7 @@ struct PapersSheet: View {
                     Text(p.name)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Picker("", selection: Binding(get: { p.mediaCode }, set: { s.setMedia(p.id, $0) })) {
-                        ForEach(P900.mediaTypes) { m in
+                        ForEach(Printer.mediaTypes) { m in
                             Text(m.name).tag(m.code)
                         }
                     }
